@@ -1,0 +1,44 @@
+version: 0.2
+
+# A05 AWS DevOps 實戰｜Quartz 靜態部落格建置與部署規格
+# 所需環境變數（於 CodeBuild 專案設定，不寫死於檔案中）：
+#   AMPLIFY_APP_ID   : Amplify Hosting 應用程式 ID
+#   AMPLIFY_BRANCH   : 目標分支名稱（例如 main）
+#   AWS_DEFAULT_REGION: 預設區域（例如 ap-southeast-2）
+
+phases:
+  install:
+    runtime-versions:
+      nodejs: 22
+    commands:
+      - echo "=== [Install] 檢查 Node 版本並安裝相依套件 ==="
+      - node -v
+      - npm ci
+  pre_build:
+    commands:
+      - echo "=== [Pre-Build] 執行 Markdown frontmatter 測試擋關 ==="
+      - node scripts/check-frontmatter.mjs
+  build:
+    commands:
+      - echo "=== [Build] 使用 Quartz 建置靜態網站 ==="
+      - npx quartz build
+  post_build:
+    commands:
+      - echo "=== [Post-Build] 若已設定 AMPLIFY_APP_ID，打包並部署至 Amplify Hosting ==="
+      - |
+        if [ -n "${AMPLIFY_APP_ID:-}" ] && [ -n "${AMPLIFY_BRANCH:-}" ]; then
+          cd public && zip -r ../public.zip . && cd ..
+          DEPLOY_JSON=$(aws amplify create-deployment --app-id "$AMPLIFY_APP_ID" --branch-name "$AMPLIFY_BRANCH")
+          JOB_ID=$(echo "$DEPLOY_JSON" | node -e "const d = JSON.parse(require('fs').readFileSync(0,'utf8')); console.log(d.jobId);")
+          UPLOAD_URL=$(echo "$DEPLOY_JSON" | node -e "const d = JSON.parse(require('fs').readFileSync(0,'utf8')); console.log(d.zipUploadUrl);")
+          curl -sf -T public.zip "$UPLOAD_URL"
+          aws amplify start-deployment --app-id "$AMPLIFY_APP_ID" --branch-name "$AMPLIFY_BRANCH" --job-id "$JOB_ID"
+          echo "✅ 已觸發 Amplify Hosting 部署（jobId=$JOB_ID）"
+        else
+          echo "ℹ️ 未設定 AMPLIFY_APP_ID / AMPLIFY_BRANCH，僅執行建置驗證，略過部署步驟。"
+        fi
+
+artifacts:
+  base-directory: public
+  files:
+    - "**/*"
