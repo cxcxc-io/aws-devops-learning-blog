@@ -57,3 +57,10 @@
     font-weight: 800;
   }
 }
+
+// 教材不顯示年月：隱藏文章日期與頁尾年份（frontmatter 的 date 仍保留給建置檢查用）
+.content-meta time,
+.meta time,
+footer > p {
+  display: none;
+}
