@@ -1,0 +1,29 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "WriteBuildLogs",
+      "Effect": "Allow",
+      "Action": ["logs:CreateLogGroup", "logs:CreateLogStream", "logs:PutLogEvents"],
+      "Resource": "arn:aws:logs:ap-southeast-2:*:log-group:/aws/codebuild/a05-blog-build*"
+    },
+    {
+      "Sid": "ReadSourceCode",
+      "Effect": "Allow",
+      "Action": "codecommit:GitPull",
+      "Resource": "arn:aws:codecommit:ap-southeast-2:*:aws-devops-learning-blog"
+    },
+    {
+      "Sid": "DeployToAmplifyAndCheckResult",
+      "Effect": "Allow",
+      "Action": ["amplify:CreateDeployment", "amplify:StartDeployment", "amplify:GetJob"],
+      "Resource": "arn:aws:amplify:ap-southeast-2:*:apps/*"
+    },
+    {
+      "Sid": "PipelineArtifacts",
+      "Effect": "Allow",
+      "Action": ["s3:GetObject", "s3:GetObjectVersion", "s3:PutObject"],
+      "Resource": "arn:aws:s3:::a05-pipeline-artifacts-*/*"
+    }
+  ]
+}

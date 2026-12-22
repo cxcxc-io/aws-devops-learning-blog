@@ -4,7 +4,7 @@ version: 0.2
 # 所需環境變數（於 CodeBuild 專案設定，不寫死於檔案中）：
 #   AMPLIFY_APP_ID   : Amplify Hosting 應用程式 ID
 #   AMPLIFY_BRANCH   : 目標分支名稱（例如 main）
-#   AWS_DEFAULT_REGION: 預設區域（例如 ap-southeast-2）
+#   區域不用設定：CodeBuild 會自動提供 AWS_DEFAULT_REGION
 
 phases:
   install:
@@ -24,18 +24,39 @@ phases:
       - npx quartz build
   post_build:
     commands:
-      - echo "=== [Post-Build] 若已設定 AMPLIFY_APP_ID，打包並部署至 Amplify Hosting ==="
+      - echo "=== [Post-Build] 打包網站，送上 Amplify Hosting，並等待部署結果 ==="
       - |
-        if [ -n "${AMPLIFY_APP_ID:-}" ] && [ -n "${AMPLIFY_BRANCH:-}" ]; then
-          cd public && zip -r ../public.zip . && cd ..
-          DEPLOY_JSON=$(aws amplify create-deployment --app-id "$AMPLIFY_APP_ID" --branch-name "$AMPLIFY_BRANCH")
-          JOB_ID=$(echo "$DEPLOY_JSON" | node -e "const d = JSON.parse(require('fs').readFileSync(0,'utf8')); console.log(d.jobId);")
-          UPLOAD_URL=$(echo "$DEPLOY_JSON" | node -e "const d = JSON.parse(require('fs').readFileSync(0,'utf8')); console.log(d.zipUploadUrl);")
-          curl -sf -T public.zip "$UPLOAD_URL"
-          aws amplify start-deployment --app-id "$AMPLIFY_APP_ID" --branch-name "$AMPLIFY_BRANCH" --job-id "$JOB_ID"
-          echo "✅ 已觸發 Amplify Hosting 部署（jobId=$JOB_ID）"
+        if [ "${CODEBUILD_BUILD_SUCCEEDING:-1}" != "1" ]; then
+          echo "❌ 前面的建置沒有成功，不部署。"
+        elif [ -z "${AMPLIFY_APP_ID:-}" ] || [ -z "${AMPLIFY_BRANCH:-}" ]; then
+          [ -z "${AMPLIFY_APP_ID:-}" ] && echo "❌ 缺少環境變數 AMPLIFY_APP_ID"
+          [ -z "${AMPLIFY_BRANCH:-}" ] && echo "❌ 缺少環境變數 AMPLIFY_BRANCH"
+          echo "請到 CodeBuild 專案的「環境變數」補上，再重新執行。網站沒有更新。"
+          exit 1
         else
-          echo "ℹ️ 未設定 AMPLIFY_APP_ID / AMPLIFY_BRANCH，僅執行建置驗證，略過部署步驟。"
+          (
+            set -e
+            # 1. 打包網站
+            (cd public && zip -qr ../public.zip .)
+            # 2. 向 Amplify 要一個上傳位置，把網站送上去，開始部署
+            DEPLOY_JSON=$(aws amplify create-deployment --app-id "$AMPLIFY_APP_ID" --branch-name "$AMPLIFY_BRANCH")
+            JOB_ID=$(echo "$DEPLOY_JSON" | node -p "JSON.parse(require('fs').readFileSync(0,'utf8')).jobId")
+            UPLOAD_URL=$(echo "$DEPLOY_JSON" | node -p "JSON.parse(require('fs').readFileSync(0,'utf8')).zipUploadUrl")
+            curl -sSf -T public.zip "$UPLOAD_URL"
+            aws amplify start-deployment --app-id "$AMPLIFY_APP_ID" --branch-name "$AMPLIFY_BRANCH" --job-id "$JOB_ID"
+            # 3. 等 Amplify 回報結果：成功才亮綠燈，失敗就亮紅燈（最多等 5 分鐘）
+            for i in $(seq 1 60); do
+              STATUS=$(aws amplify get-job --app-id "$AMPLIFY_APP_ID" --branch-name "$AMPLIFY_BRANCH" --job-id "$JOB_ID" --query "job.summary.status" --output text)
+              echo "Amplify 部署狀態：$STATUS"
+              case "$STATUS" in
+                SUCCEED) echo "✅ Amplify Hosting 部署成功（jobId=$JOB_ID）"; exit 0 ;;
+                FAILED|CANCELLED) echo "❌ Amplify Hosting 部署失敗（jobId=$JOB_ID）"; exit 1 ;;
+              esac
+              sleep 5
+            done
+            echo "❌ 等了 5 分鐘還沒有結果，視為部署失敗（jobId=$JOB_ID）"
+            exit 1
+          )
         fi
 
 artifacts:
